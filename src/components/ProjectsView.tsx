@@ -1,6 +1,6 @@
 import { ArrowUpRight, Download, FolderOpen, Plus, Search, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { resolveApiAssetUrl } from '../lib/api';
+import { getModelDownloadUrl, resolveApiAssetUrl } from '../lib/api';
 import type { CharacterProject, ProjectStatus } from '../shared/types';
 
 interface ProjectsViewProps {
@@ -142,7 +142,7 @@ export function ProjectsView({
                   ? resolveApiAssetUrl(project.references[0].url)
                   : undefined;
                 const modelDownload = project.modelUrl
-                  ? resolveApiAssetUrl(project.modelUrl)
+                  ? getModelDownloadUrl(project.id)
                   : undefined;
                 return (
                   <tr

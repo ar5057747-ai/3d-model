@@ -14,6 +14,7 @@ import {
   pollGenerationJob,
   resolveApiAssetUrl,
   submitGenerationJob,
+  submitTextTo3DJob,
   type AnalyzeRequestImage,
 } from '../lib/api';
 import { STUDIO_PRESETS } from '../lib/presets';
@@ -78,6 +79,8 @@ export function GeneratorView({
   const [activeJob, setActiveJob] = useState<GenerationJob | null>(
     activeProject?.jobs[0] || null
   );
+  const [mode, setMode] = useState<'image-to-3d' | 'text-to-3d'>('image-to-3d');
+  const [textPrompt, setTextPrompt] = useState('');
   const [dragOver, setDragOver] = useState(false);
 
   const selectedEngine = engines.find((e) => e.id === settings.engine) || engines[0];
@@ -225,26 +228,198 @@ export function GeneratorView({
     }
   };
 
+  const handleSubmitTextTo3D = async () => {
+    setErrorMsg(null);
+    setMissingEnvVars([]);
+    if (textPrompt.trim().length < 4) {
+      setErrorMsg('Enter a character prompt (at least 4 characters).');
+      return;
+    }
+    setSubmittingJob(true);
+    try {
+      const res = await submitTextTo3DJob({
+        name: name.trim() || textPrompt.trim().slice(0, 48),
+        prompt: textPrompt.trim(),
+        settings: { ...settings, engine: 'tripo' },
+      });
+      setActiveJob(res.job);
+      onProjectUpdated(res.project);
+    } catch (err) {
+      const typedErr = err as Error & { missingEnvVars?: string[] };
+      setErrorMsg(typedErr.message);
+      if (typedErr.missingEnvVars) setMissingEnvVars(typedErr.missingEnvVars);
+    } finally {
+      setSubmittingJob(false);
+    }
+  };
+
   const analysis = activeProject?.analysis;
 
   return (
     <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-6 space-y-6">
       <div className="pb-4 border-b border-white/[0.08] flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <p className="text-xs text-[#8B95A5] mb-1">Image to 3D Pipeline</p>
+          <p className="text-xs text-[#8B95A5] mb-1">
+            {mode === 'image-to-3d' ? 'Image to 3D Pipeline' : 'Text to 3D Pipeline (Tripo AI)'}
+          </p>
           <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-white">
             Character Reconstruction
           </h1>
         </div>
-        <div className="text-xs text-[#98a2b3] flex items-center gap-2">
-          <span>Vision Analysis: {geminiConfigured ? 'Ready' : 'Requires GEMINI_API_KEY'}</span>
-          <span aria-hidden="true" className="text-white/25">·</span>
-          <span>
-            3D Engines Configured: {engines.filter((e) => e.configured).length} / {engines.length}
-          </span>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-1 p-1 bg-[#111419] border border-white/[0.08] rounded-lg">
+            <button
+              type="button"
+              onClick={() => {
+                setMode('image-to-3d');
+                setErrorMsg(null);
+              }}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                mode === 'image-to-3d'
+                  ? 'bg-[#2b7fff] text-white'
+                  : 'text-[#8B95A5] hover:text-white'
+              }`}
+            >
+              Image to 3D
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode('text-to-3d');
+                setErrorMsg(null);
+              }}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                mode === 'text-to-3d'
+                  ? 'bg-[#2b7fff] text-white'
+                  : 'text-[#8B95A5] hover:text-white'
+              }`}
+            >
+              Text to 3D
+            </button>
+          </div>
+          <div className="text-xs text-[#98a2b3] flex items-center gap-2">
+            <span>Vision: {geminiConfigured ? 'Ready' : 'Needs GEMINI_API_KEY'}</span>
+            <span aria-hidden="true" className="text-white/25">·</span>
+            <span>
+              Engines: {engines.filter((e) => e.configured).length}/{engines.length}
+            </span>
+          </div>
         </div>
       </div>
 
+      {mode === 'text-to-3d' && (
+        <section className="bg-[#111419] border border-white/[0.08] rounded-xl p-5 sm:p-6 max-w-3xl space-y-4">
+          <div className="space-y-1">
+            <h2 className="text-sm font-semibold text-white">Generate 3D Character from Prompt (Tripo3D)</h2>
+            <p className="text-xs text-[#8B95A5] leading-relaxed">
+              Dispatches a real <span className="font-mono-data text-white">text_to_model</span> request to Tripo OpenAPI v2 through your backend server. API keys stay strictly server-side, and completed tasks update automatically via polling or the signed Tripo webhook.
+            </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor="t3d-name" className="text-xs text-[#98a2b3]">
+              Character Name
+            </label>
+            <input
+              id="t3d-name"
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="e.g. Armored Valkyrie"
+              className="w-full px-3 py-2 text-sm bg-[#0c1016] border border-white/10 rounded-lg text-white placeholder:text-[#667085]"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor="t3d-prompt" className="text-xs text-[#98a2b3]">
+              Character Prompt
+            </label>
+            <textarea
+              id="t3d-prompt"
+              rows={4}
+              value={textPrompt}
+              onChange={(e) => setTextPrompt(e.target.value)}
+              placeholder="Full-body AAA game character in neutral A-pose wearing matte carbon tactical armor with brushed titanium pauldrons, clean topology, PBR textures."
+              className="w-full px-3 py-2 text-sm bg-[#0c1016] border border-white/10 rounded-lg text-white placeholder:text-[#667085] resize-y"
+            />
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+            <span className="text-xs text-[#98a2b3]">
+              Tripo3D status:{' '}
+              <span className={engines.find((e) => e.id === 'tripo')?.configured ? 'text-emerald-400' : 'text-amber-300'}>
+                {engines.find((e) => e.id === 'tripo')?.configured ? 'Configured' : 'Requires TRIPO_API_KEY on backend'}
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={handleSubmitTextTo3D}
+              disabled={submittingJob || textPrompt.trim().length < 4}
+              className="px-5 py-2.5 text-sm font-semibold text-white bg-[#2b7fff] rounded-lg hover:bg-[#4790ff] disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2 whitespace-nowrap"
+            >
+              {submittingJob ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Submitting to Tripo3D…
+                </>
+              ) : (
+                'Generate Text-to-3D Mesh'
+              )}
+            </button>
+          </div>
+
+          {errorMsg && (
+            <div className="p-3.5 rounded-lg bg-red-950/40 border border-red-500/30 space-y-1.5 text-xs text-red-100">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                <p className="leading-relaxed">{errorMsg}</p>
+              </div>
+              {missingEnvVars.length > 0 && (
+                <p className="font-mono-data text-[11px] text-amber-200 pl-6">
+                  Required backend variables: {missingEnvVars.join(', ')}
+                </p>
+              )}
+            </div>
+          )}
+
+          {activeJob && activeJob.mode === 'text-to-3d' && (
+            <div className="p-3.5 rounded-lg bg-[#0c1016] border border-white/10 space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-white">Tripo3D Text-to-3D Task</span>
+                <span className="font-mono-data text-[#98a2b3] uppercase">
+                  {activeJob.status} · {activeJob.progress}%
+                </span>
+              </div>
+              <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
+                <div
+                  className={`h-full transition-all duration-300 ${
+                    activeJob.status === 'failed'
+                      ? 'bg-red-500'
+                      : activeJob.status === 'completed'
+                        ? 'bg-emerald-500'
+                        : 'bg-[#2b7fff]'
+                  }`}
+                  style={{ width: `${Math.max(4, activeJob.progress)}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2 text-xs text-[#98a2b3]">
+                <span>{activeJob.stage}</span>
+                {activeJob.status === 'completed' && activeProject && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenInStudio(activeProject)}
+                    className="text-[#60a5fa] hover:text-white font-medium whitespace-nowrap"
+                  >
+                    Open in Studio
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {mode === 'image-to-3d' && (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left Column: Reference Uploads & Engine Settings */}
         <div className="lg:col-span-6 space-y-5">
@@ -734,6 +909,7 @@ export function GeneratorView({
           )}
         </div>
       </div>
+      )}
     </div>
   );
 }

@@ -182,3 +182,49 @@ export const tripoAdapter: ThreeDEngineAdapter = {
     };
   },
 };
+
+export async function submitTripoTextTo3D(input: {
+  prompt: string;
+  pbr: boolean;
+  textureResolution: '1024' | '2048' | '4096';
+  targetPolyCount: number;
+}): Promise<EngineSubmitResult> {
+  const apiKey = process.env.TRIPO_API_KEY?.trim();
+  if (!apiKey) {
+    throw new Error('Tripo3D text-to-3D requires TRIPO_API_KEY on the backend server.');
+  }
+  const baseUrl = getTripoBaseUrl();
+  const res = await fetch(`${baseUrl}/task`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      type: 'text_to_model',
+      model_version: 'v2.5-20250123',
+      prompt: input.prompt.slice(0, 1024),
+      pbr: input.pbr,
+      texture_quality: input.textureResolution === '4096' ? 'detailed' : 'standard',
+      face_limit: input.targetPolyCount,
+    }),
+  });
+
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`Tripo3D text-to-3D failed (${res.status}): ${text.slice(0, 240)}`);
+  }
+
+  const json = (await res.json()) as { data?: { task_id?: string } };
+  const taskId = json.data?.task_id;
+  if (!taskId) {
+    throw new Error('Tripo3D text-to-3D did not return a task_id.');
+  }
+
+  return {
+    externalJobId: taskId,
+    status: 'queued',
+    stage: 'Queued text-to-3D task on Tripo3D',
+  };
+}
+

@@ -4,13 +4,17 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import fs from 'fs';
 import path from 'path';
 import { downloadModelSafely, getAdapter, listEngineStatuses } from './server/adapters/registry.ts';
+import { submitTripoTextTo3D } from './server/adapters/tripo.ts';
 import { analyzeCharacterImages, isGeminiConfigured, type ImageInputBlock } from './server/gemini.ts';
 import {
+  appendDeploymentLog,
   deleteProjectById,
   detectImageMime,
   ensureStorageDirs,
+  findProjectByExternalJobId,
   getProjectById,
   getStorageMode,
+  readDeploymentLogs,
   readProjects,
   readStoredImageBase64,
   resolveConfinedFile,
@@ -23,6 +27,7 @@ import {
   DEFAULT_REFINEMENT_SETTINGS,
   type ApiHealthResponse,
   type CharacterProject,
+  type DeploymentStatusResponse,
   type EngineId,
   type GenerationJob,
   type GenerationSettings,
@@ -35,6 +40,7 @@ dotenv.config();
 ensureStorageDirs();
 
 const app = express();
+app.set('trust proxy', 1);
 const PORT = Number(process.env.PORT) || 3000;
 const isProd = process.env.NODE_ENV === 'production';
 
@@ -66,7 +72,88 @@ app.use('/api', (req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
-app.use(express.json({ limit: '30mb' }));
+interface RawBodyRequest extends Request {
+  rawBody?: Buffer;
+}
+
+app.use(
+  express.json({
+    limit: '30mb',
+    verify: (req: RawBodyRequest, _res, buf) => {
+      if (req.originalUrl.startsWith('/api/webhooks/')) {
+        req.rawBody = Buffer.from(buf);
+      }
+    },
+  })
+);
+
+function isPublicHttpsUrl(urlStr: string | null | undefined): boolean {
+  if (!urlStr) return false;
+  try {
+    const parsed = new URL(urlStr);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0' || host.endsWith('.local')) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function getConfiguredBackendUrl(req?: Request): {
+  url: string | null;
+  source: 'env' | 'proxy' | 'unconfigured';
+} {
+  const fromEnv = (process.env.PUBLIC_BACKEND_URL || process.env.RENDER_EXTERNAL_URL || '').trim().replace(/\/$/, '');
+  if (fromEnv && isPublicHttpsUrl(fromEnv)) {
+    return { url: fromEnv, source: 'env' };
+  }
+  if (req) {
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || '').split(',')[0].trim();
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+    if (proto === 'https' && host) {
+      const candidate = `https://${host}`;
+      if (isPublicHttpsUrl(candidate)) {
+        return { url: candidate, source: 'proxy' };
+      }
+    }
+  }
+  return { url: null, source: 'unconfigured' };
+}
+
+function getConfiguredFrontendUrl(req?: Request): {
+  url: string | null;
+  source: 'env' | 'origin' | 'unconfigured';
+} {
+  const fromEnv = (process.env.PUBLIC_FRONTEND_URL || '').trim().replace(/\/$/, '');
+  if (fromEnv && isPublicHttpsUrl(fromEnv)) {
+    return { url: fromEnv, source: 'env' };
+  }
+  const backend = getConfiguredBackendUrl(req);
+  if (req?.headers.origin && isPublicHttpsUrl(req.headers.origin)) {
+    return { url: req.headers.origin.replace(/\/$/, ''), source: 'origin' };
+  }
+  if (backend.url) {
+    return { url: backend.url, source: 'origin' };
+  }
+  return { url: null, source: 'unconfigured' };
+}
+
+function verifyTripoSignature(rawBody: Buffer, signatureHeader: string | undefined, secret: string): boolean {
+  if (!signatureHeader) return false;
+  const cleaned = signatureHeader.trim().replace(/^sha256=/i, '');
+  const expectedHex = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  try {
+    const a = Buffer.from(cleaned, 'hex');
+    const b = Buffer.from(expectedHex, 'hex');
+    if (a.length !== b.length || a.length === 0) return false;
+    return crypto.timingSafeEqual(a, b);
+  } catch {
+    return false;
+  }
+}
 
 function safeId(value: unknown): string {
   return typeof value === 'string' && /^[a-zA-Z0-9_-]{4,80}$/.test(value) ? value : '';
@@ -148,14 +235,20 @@ function applyAnalysisToRefinement(
 // API Routes
 // -----------------------------------------------------------------------------
 
+const bootTime = Date.now();
+
 app.get('/api/health', (_req: Request, res: Response) => {
   const engines = listEngineStatuses();
+  const tripo = engines.find((e) => e.id === 'tripo');
   const payload: ApiHealthResponse = {
     status: 'ok',
     service: 'sengra-ai-backend',
     geminiConfigured: isGeminiConfigured(),
+    tripoConfigured: Boolean(tripo?.configured),
+    webhookConfigured: Boolean(process.env.TRIPO_WEBHOOK_SECRET?.trim()),
     storageMode: getStorageMode(),
     enginesConfiguredCount: engines.filter((e) => e.configured).length,
+    uptimeSeconds: Math.floor((Date.now() - bootTime) / 1000),
     timestamp: new Date().toISOString(),
   };
   res.json(payload);
@@ -166,6 +259,289 @@ app.get('/api/engines', (_req: Request, res: Response) => {
     geminiConfigured: isGeminiConfigured(),
     engines: listEngineStatuses(),
   });
+});
+
+app.get('/api/deployment/status', (req: Request, res: Response) => {
+  const engines = listEngineStatuses();
+  const backend = getConfiguredBackendUrl(req);
+  const frontend = getConfiguredFrontendUrl(req);
+  const logs = readDeploymentLogs();
+  const webhookLogs = logs.filter((l) => l.source === 'webhook');
+  const webhookSecretSet = Boolean(process.env.TRIPO_WEBHOOK_SECRET?.trim());
+  const webhookUrl = backend.url ? `${backend.url}/api/webhooks/tripo` : null;
+
+  const payload: DeploymentStatusResponse = {
+    backend: {
+      status: 'online',
+      environment: process.env.NODE_ENV || 'development',
+      nodeVersion: process.version,
+      storageMode: getStorageMode(),
+      publicUrl: backend.url,
+      publicUrlSource: backend.source,
+      corsOriginsConfigured: allowedOrigins.length > 0,
+      uptimeSeconds: Math.floor((Date.now() - bootTime) / 1000),
+    },
+    frontend: {
+      productionUrl: frontend.url,
+      productionUrlSource: frontend.source,
+    },
+    apis: {
+      geminiConfigured: isGeminiConfigured(),
+      tripoConfigured: Boolean(engines.find((e) => e.id === 'tripo')?.configured),
+      hunyuanConfigured: Boolean(engines.find((e) => e.id === 'hunyuan3d')?.configured),
+      customEngineConfigured: Boolean(engines.find((e) => e.id === 'custom')?.configured),
+      engines,
+    },
+    webhook: {
+      path: '/api/webhooks/tripo',
+      endpointUrl: webhookUrl,
+      isPublicHttps: isPublicHttpsUrl(webhookUrl),
+      signatureVerificationEnabled: webhookSecretSet,
+      status: !webhookUrl
+        ? 'missing_public_url'
+        : !webhookSecretSet
+          ? 'missing_secret'
+          : 'ready',
+      eventsReceived: webhookLogs.length,
+      lastEventAt: webhookLogs[0]?.timestamp || null,
+      lastEventStatus: webhookLogs[0]?.level || null,
+    },
+    logs,
+    checkedAt: new Date().toISOString(),
+  };
+
+  res.json(payload);
+});
+
+app.get('/api/projects/:id/download', (req: Request, res: Response) => {
+  const id = safeId(req.params.id);
+  const project = id ? getProjectById(id) : undefined;
+  if (!project || !project.modelUrl) {
+    res.status(404).json({ error: 'No generated model file is attached to this project.' });
+    return;
+  }
+  if (!project.modelUrl.startsWith('/api/files/models/')) {
+    res.status(400).json({ error: 'Model asset is not stored locally.' });
+    return;
+  }
+  const filename = project.modelUrl.replace('/api/files/models/', '');
+  const resolved = resolveConfinedFile('models', filename);
+  if (!resolved || !fs.existsSync(resolved)) {
+    res.status(404).json({ error: 'Model binary not found on disk.' });
+    return;
+  }
+  const ext = path.extname(resolved) || `.${project.modelFormat || 'glb'}`;
+  const downloadName =
+    project.name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 48) || 'sengra_character';
+  res.download(resolved, `${downloadName}${ext}`);
+});
+
+app.post('/api/jobs/text-to-3d', async (req: Request, res: Response) => {
+  try {
+    const body = req.body as {
+      name?: string;
+      prompt?: string;
+      settings?: Partial<GenerationSettings>;
+    };
+    const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+    if (prompt.length < 4) {
+      res.status(400).json({ error: 'Enter a descriptive prompt (at least 4 characters).' });
+      return;
+    }
+
+    const tripoAdapter = getAdapter('tripo');
+    if (!tripoAdapter || !tripoAdapter.isConfigured()) {
+      const msg = 'Tripo3D text-to-3D requires TRIPO_API_KEY configured on the backend server.';
+      appendDeploymentLog({ level: 'warning', source: 'engine', message: msg });
+      res.status(503).json({ error: msg, missingEnvVars: ['TRIPO_API_KEY'] });
+      return;
+    }
+
+    const settings: GenerationSettings = {
+      ...DEFAULT_GENERATION_SETTINGS,
+      ...(body.settings || {}),
+      engine: 'tripo',
+    };
+
+    const submitted = await submitTripoTextTo3D({
+      prompt,
+      pbr: settings.enablePbr,
+      textureResolution: settings.textureResolution,
+      targetPolyCount: settings.targetPolyCount,
+    });
+
+    const now = new Date().toISOString();
+    const projectId = crypto.randomUUID();
+    const job: GenerationJob = {
+      id: crypto.randomUUID(),
+      projectId,
+      engine: 'tripo',
+      mode: 'text-to-3d',
+      externalJobId: submitted.externalJobId,
+      status: submitted.status,
+      progress: 10,
+      stage: submitted.stage,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const project: CharacterProject = {
+      id: projectId,
+      name:
+        typeof body.name === 'string' && body.name.trim()
+          ? body.name.trim().slice(0, 120)
+          : prompt.slice(0, 48),
+      description: prompt.slice(0, 2000),
+      status: 'queued',
+      references: [],
+      analysis: null,
+      settings,
+      refinement: DEFAULT_REFINEMENT_SETTINGS,
+      activeJobId: job.id,
+      jobs: [job],
+      modelSource: 'engine',
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const saved = upsertProject(project);
+    appendDeploymentLog({
+      level: 'info',
+      source: 'engine',
+      message: `Submitted Tripo3D text-to-3D task ${submitted.externalJobId}`,
+      detail: prompt.slice(0, 180),
+    });
+    res.status(202).json({ job, project: saved });
+  } catch (err) {
+    const msg = (err as Error).message || 'Text-to-3D submission failed.';
+    appendDeploymentLog({ level: 'error', source: 'engine', message: msg });
+    res.status(502).json({ error: msg });
+  }
+});
+
+app.post('/api/webhooks/tripo', async (req: RawBodyRequest, res: Response) => {
+  try {
+    const secret = process.env.TRIPO_WEBHOOK_SECRET?.trim();
+    if (!secret) {
+      appendDeploymentLog({
+        level: 'warning',
+        source: 'webhook',
+        message: 'Rejected Tripo webhook because TRIPO_WEBHOOK_SECRET is not configured.',
+      });
+      res.status(503).json({ error: 'Webhook secret not configured on server.' });
+      return;
+    }
+
+    const sigHeader = String(
+      req.headers['x-tripo-signature'] || req.headers['x-webhook-signature'] || ''
+    );
+    const rawBody = req.rawBody || Buffer.from(JSON.stringify(req.body || {}));
+    if (!verifyTripoSignature(rawBody, sigHeader, secret)) {
+      appendDeploymentLog({
+        level: 'error',
+        source: 'webhook',
+        message: 'Tripo webhook signature verification failed.',
+      });
+      res.status(401).json({ error: 'Invalid webhook signature.' });
+      return;
+    }
+
+    const payload = (req.body || {}) as {
+      data?: {
+        task_id?: string;
+        status?: string;
+        progress?: number;
+        output?: { pbr_model?: string; model?: string; base_model?: string };
+      };
+      task_id?: string;
+      status?: string;
+    };
+
+    const taskId = payload.data?.task_id || payload.task_id;
+    const status = (payload.data?.status || payload.status || '').toLowerCase();
+
+    if (!taskId) {
+      res.status(400).json({ error: 'Webhook payload missing task_id.' });
+      return;
+    }
+
+    const match = findProjectByExternalJobId(taskId);
+    if (!match) {
+      appendDeploymentLog({
+        level: 'warning',
+        source: 'webhook',
+        message: `Received verified Tripo webhook for unknown task ${taskId} (${status || 'unknown'}).`,
+      });
+      res.status(200).json({ received: true, matched: false });
+      return;
+    }
+
+    const { project, jobIndex } = match;
+    const job = project.jobs[jobIndex];
+    job.webhookReceivedAt = new Date().toISOString();
+    job.updatedAt = job.webhookReceivedAt;
+
+    if (status === 'success' || status === 'completed') {
+      const assetUrl =
+        payload.data?.output?.pbr_model ||
+        payload.data?.output?.model ||
+        payload.data?.output?.base_model;
+      job.status = 'completed';
+      job.progress = 100;
+      job.stage = 'Webhook confirmed mesh ready';
+      project.status = 'completed';
+
+      if (assetUrl) {
+        const tripo = getAdapter('tripo');
+        const buffer = await downloadModelSafely(assetUrl, tripo?.getAllowedAssetOrigins() || []);
+        const localUrl = saveModelBinary(buffer, 'glb');
+        job.modelUrl = localUrl;
+        job.modelFormat = 'glb';
+        project.modelUrl = localUrl;
+        project.modelFormat = 'glb';
+        project.modelSource = 'engine';
+      }
+
+      appendDeploymentLog({
+        level: 'info',
+        source: 'webhook',
+        message: `Tripo webhook completed task ${taskId}.`,
+        detail: `Project: ${project.name}`,
+      });
+    } else if (status === 'failed' || status === 'cancelled' || status === 'unknown') {
+      job.status = 'failed';
+      job.stage = `Tripo webhook reported ${status}`;
+      job.error = `Tripo3D task ${status}`;
+      project.status = 'failed';
+      appendDeploymentLog({
+        level: 'error',
+        source: 'webhook',
+        message: `Tripo webhook reported task ${taskId} failed (${status}).`,
+        detail: `Project: ${project.name}`,
+      });
+    } else {
+      job.status = status === 'queued' ? 'queued' : 'running';
+      if (typeof payload.data?.progress === 'number') job.progress = payload.data.progress;
+      job.stage = `Tripo webhook update: ${status || 'running'}`;
+      project.status = 'generating';
+      appendDeploymentLog({
+        level: 'info',
+        source: 'webhook',
+        message: `Tripo webhook progress update for task ${taskId}: ${status || 'running'}.`,
+      });
+    }
+
+    upsertProject(project);
+    res.status(200).json({ received: true, matched: true, taskId });
+  } catch (err) {
+    const msg = (err as Error).message || 'Webhook processing error.';
+    appendDeploymentLog({ level: 'error', source: 'webhook', message: msg });
+    res.status(500).json({ error: msg });
+  }
 });
 
 app.get('/api/files/:kind/:filename', (req: Request, res: Response) => {
@@ -572,9 +948,17 @@ async function startServer() {
     }
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`SENGRA AI server listening on http://localhost:${PORT}`);
   });
+
+  const shutdown = (signal: string) => {
+    console.log(`Received ${signal}, shutting down SENGRA AI gracefully...`);
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(1), 10000);
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 }
 
 startServer().catch((err) => {

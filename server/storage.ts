@@ -1,12 +1,19 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import type { CharacterProject, ReferenceImageMeta, ReferenceSlot } from '../src/shared/types.ts';
+import type {
+  CharacterProject,
+  DeploymentLogEntry,
+  ReferenceImageMeta,
+  ReferenceSlot,
+} from '../src/shared/types.ts';
 
 const DATA_ROOT = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
 export const UPLOADS_DIR = path.resolve(DATA_ROOT, 'uploads');
 export const MODELS_DIR = path.resolve(DATA_ROOT, 'models');
 const PROJECTS_FILE = path.resolve(DATA_ROOT, 'projects.json');
+const EVENTS_FILE = path.resolve(DATA_ROOT, 'events.json');
+const MAX_EVENTS = 60;
 
 const ALLOWED_MIME_EXT: Record<string, string> = {
   'image/png': '.png',
@@ -216,3 +223,52 @@ export function readStoredImageBase64(urlPath: string): { mimeType: 'image/png' 
   if (!mimeType) return null;
   return { mimeType, data: buffer.toString('base64') };
 }
+
+export function readDeploymentLogs(): DeploymentLogEntry[] {
+  ensureStorageDirs();
+  if (!fs.existsSync(EVENTS_FILE)) {
+    return [];
+  }
+  try {
+    const raw = fs.readFileSync(EVENTS_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as DeploymentLogEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function appendDeploymentLog(
+  entry: Omit<DeploymentLogEntry, 'id' | 'timestamp'>
+): DeploymentLogEntry {
+  ensureStorageDirs();
+  const nextEntry: DeploymentLogEntry = {
+    id: crypto.randomUUID(),
+    level: entry.level,
+    source: entry.source,
+    message: entry.message.slice(0, 300),
+    detail: entry.detail ? entry.detail.slice(0, 600) : undefined,
+    timestamp: new Date().toISOString(),
+  };
+  const current = readDeploymentLogs();
+  const updated = [nextEntry, ...current].slice(0, MAX_EVENTS);
+  const tmpPath = `${EVENTS_FILE}.${crypto.randomUUID()}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(updated, null, 2), 'utf8');
+  fs.renameSync(tmpPath, EVENTS_FILE);
+  return nextEntry;
+}
+
+export function findProjectByExternalJobId(externalJobId: string): {
+  project: CharacterProject;
+  jobIndex: number;
+} | null {
+  const projects = readProjects();
+  for (const project of projects) {
+    const idx = project.jobs.findIndex((j) => j.externalJobId === externalJobId);
+    if (idx >= 0) {
+      return { project, jobIndex: idx };
+    }
+  }
+  return null;
+}
+

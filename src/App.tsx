@@ -6,6 +6,7 @@ import { ProjectsView } from './components/ProjectsView';
 import { StudioView } from './components/StudioView';
 import {
   deleteProject,
+  fetchDeploymentStatus,
   fetchEngines,
   fetchHealth,
   fetchProjects,
@@ -17,6 +18,7 @@ import {
   DEFAULT_REFINEMENT_SETTINGS,
   type ApiHealthResponse,
   type CharacterProject,
+  type DeploymentStatusResponse,
   type EngineStatusInfo,
   type RefinementSettings,
 } from './shared/types';
@@ -80,6 +82,7 @@ export default function App() {
 
   const [health, setHealth] = useState<ApiHealthResponse | null>(null);
   const [engines, setEngines] = useState<EngineStatusInfo[]>(FALLBACK_ENGINES);
+  const [deploymentStatus, setDeploymentStatus] = useState<DeploymentStatusResponse | null>(null);
   const [geminiConfigured, setGeminiConfigured] = useState(false);
   const [backendError, setBackendError] = useState<string | null>(null);
 
@@ -109,13 +112,19 @@ export default function App() {
   const refreshBackendStatus = useCallback(async () => {
     setBackendError(null);
     try {
-      const [h, e] = await Promise.all([fetchHealth(), fetchEngines()]);
+      const [h, e, d] = await Promise.all([
+        fetchHealth(),
+        fetchEngines(),
+        fetchDeploymentStatus().catch(() => null),
+      ]);
       setHealth(h);
       setEngines(e.engines);
       setGeminiConfigured(e.geminiConfigured);
+      setDeploymentStatus(d);
     } catch (err) {
       setHealth(null);
       setGeminiConfigured(false);
+      setDeploymentStatus(null);
       setEngines(FALLBACK_ENGINES);
       setBackendError(
         (err as Error).message || 'Unable to reach the SENGRA AI backend API.'
@@ -390,6 +399,7 @@ export default function App() {
           <DeployView
             health={health}
             engines={engines}
+            deploymentStatus={deploymentStatus}
             backendError={backendError}
             onRecheck={refreshBackendStatus}
           />

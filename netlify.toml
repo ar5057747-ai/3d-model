@@ -1,0 +1,26 @@
+# Netlify Deployment Configuration — SENGRA AI Frontend
+# Set VITE_API_BASE_URL in Netlify Site Settings -> Environment variables
+# to connect to your deployed Node.js backend (e.g. Render).
+
+[build]
+  command = "VITE_BASE_PATH=/ npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"

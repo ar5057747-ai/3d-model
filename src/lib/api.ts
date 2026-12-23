@@ -143,3 +143,23 @@ export async function pollGenerationJob(
     `/api/jobs/${encodeURIComponent(projectId)}/${encodeURIComponent(jobId)}`
   );
 }
+
+export async function submitTextTo3DJob(payload: {
+  name: string;
+  prompt: string;
+  settings: GenerationSettings;
+}): Promise<{ job: GenerationJob; project: CharacterProject }> {
+  return apiRequest<{ job: GenerationJob; project: CharacterProject }>('/api/jobs/text-to-3d', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchDeploymentStatus(): Promise<import('../shared/types').DeploymentStatusResponse> {
+  return apiRequest<import('../shared/types').DeploymentStatusResponse>('/api/deployment/status');
+}
+
+export function getModelDownloadUrl(projectId: string): string {
+  return `${API_BASE}/api/projects/${encodeURIComponent(projectId)}/download`;
+}
+

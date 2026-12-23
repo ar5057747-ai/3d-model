@@ -135,6 +135,7 @@ export interface GenerationJob {
   id: string;
   projectId: string;
   engine: EngineId;
+  mode?: 'image-to-3d' | 'text-to-3d';
   externalJobId?: string;
   status: 'queued' | 'running' | 'completed' | 'failed';
   progress: number;
@@ -143,6 +144,7 @@ export interface GenerationJob {
   missingEnvVars?: string[];
   modelUrl?: string;
   modelFormat?: 'glb' | 'gltf' | 'obj' | 'fbx';
+  webhookReceivedAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -182,9 +184,57 @@ export interface ApiHealthResponse {
   status: 'ok';
   service: string;
   geminiConfigured: boolean;
+  tripoConfigured: boolean;
+  webhookConfigured: boolean;
   storageMode: 'local' | 's3-configured';
   enginesConfiguredCount: number;
+  uptimeSeconds: number;
   timestamp: string;
+}
+
+export interface DeploymentLogEntry {
+  id: string;
+  level: 'info' | 'warning' | 'error';
+  source: 'api' | 'webhook' | 'engine' | 'storage' | 'config';
+  message: string;
+  detail?: string;
+  timestamp: string;
+}
+
+export interface DeploymentStatusResponse {
+  backend: {
+    status: 'online';
+    environment: string;
+    nodeVersion: string;
+    storageMode: 'local' | 's3-configured';
+    publicUrl: string | null;
+    publicUrlSource: 'env' | 'proxy' | 'unconfigured';
+    corsOriginsConfigured: boolean;
+    uptimeSeconds: number;
+  };
+  frontend: {
+    productionUrl: string | null;
+    productionUrlSource: 'env' | 'origin' | 'unconfigured';
+  };
+  apis: {
+    geminiConfigured: boolean;
+    tripoConfigured: boolean;
+    hunyuanConfigured: boolean;
+    customEngineConfigured: boolean;
+    engines: EngineStatusInfo[];
+  };
+  webhook: {
+    path: string;
+    endpointUrl: string | null;
+    isPublicHttps: boolean;
+    signatureVerificationEnabled: boolean;
+    status: 'ready' | 'missing_secret' | 'missing_public_url';
+    eventsReceived: number;
+    lastEventAt: string | null;
+    lastEventStatus: string | null;
+  };
+  logs: DeploymentLogEntry[];
+  checkedAt: string;
 }
 
 export const DEFAULT_GENERATION_SETTINGS: GenerationSettings = {

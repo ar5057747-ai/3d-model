@@ -1,0 +1,54 @@
+# Render Blueprint — SENGRA AI Full-Stack Web Service
+# Docs: https://render.com/docs/blueprint-spec
+# Deploy via Render Dashboard -> New -> Blueprint -> select this GitHub repository.
+
+services:
+  - type: web
+    name: sengra-ai
+    runtime: node
+    plan: free
+    autoDeploy: true
+    healthCheckPath: /api/health
+    buildCommand: npm ci --include=dev && npm run build:render
+    startCommand: npm start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: VITE_BASE_PATH
+        value: /
+      - key: DATA_DIR
+        value: ./data
+      # Set your public HTTPS URLs after first deploy for webhook verification & dashboard display
+      - key: PUBLIC_BACKEND_URL
+        sync: false
+      - key: PUBLIC_FRONTEND_URL
+        sync: false
+      # Secret API Keys & Webhook Secret (keep strictly out of git)
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: TRIPO_API_KEY
+        sync: false
+      - key: TRIPO_WEBHOOK_SECRET
+        sync: false
+      - key: TRIPO_API_BASE_URL
+        value: https://api.tripo3d.ai/v2/openapi
+      - key: HUNYUAN3D_API_URL
+        sync: false
+      - key: HUNYUAN3D_API_KEY
+        sync: false
+      - key: CUSTOM_3D_API_URL
+        sync: false
+      - key: CUSTOM_3D_API_KEY
+        sync: false
+      - key: CUSTOM_3D_AUTH_HEADER
+        value: Authorization
+      - key: ALLOWED_ORIGINS
+        sync: false
+
+    # Optional: Upgrade to plan: starter (or higher) and uncomment below
+    # to persist uploaded images, generated GLB files, webhooks logs, and projects across deploys.
+    # Remember to also change DATA_DIR above to /var/data.
+    # disk:
+    #   name: sengra-data
+    #   mountPath: /var/data
+    #   sizeGB: 10
