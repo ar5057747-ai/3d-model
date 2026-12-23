@@ -1,0 +1,118 @@
+import type { RefinementSettings } from '../shared/types';
+
+export interface StudioPreset {
+  id: string;
+  name: string;
+  role: string;
+  imageUrl: string;
+  description: string;
+  refinement: RefinementSettings;
+}
+
+export const STUDIO_PRESETS: StudioPreset[] = [
+  {
+    id: 'valkyrie',
+    name: 'Valkyrie Recon',
+    role: 'Tactical Armor Concept',
+    imageUrl: '/src/assets/images/char_valkyrie_front_1798013502860.jpg',
+    description:
+      'Futuristic tactical commander wearing matte carbon composite armor, brushed titanium trim, electric-blue seam channels, utility chest rig, and modular pauldrons. Neutral A-pose for rigging.',
+    refinement: {
+      heightScale: 1.0,
+      buildWidth: 0.96,
+      shoulderScale: 1.02,
+      headScale: 1.0,
+      hairVolume: 0.95,
+      skinColor: '#c99b7f',
+      skinRoughness: 0.58,
+      hairColor: '#1d1f24',
+      hairRoughness: 0.52,
+      primaryColor: '#171c24',
+      primaryRoughness: 0.44,
+      primaryMetalness: 0.36,
+      secondaryColor: '#252c36',
+      secondaryRoughness: 0.68,
+      secondaryMetalness: 0.14,
+      accentColor: '#2b7fff',
+      metalColor: '#8f9cab',
+      metalRoughness: 0.24,
+      metalMetalness: 0.9,
+      clearcoat: 0.28,
+      hairStyle: 'slick',
+      hasCape: false,
+      hasPauldrons: true,
+      hasVisor: false,
+      hasBeltPack: true,
+    },
+  },
+  {
+    id: 'ronin',
+    name: 'Iron Ronin',
+    role: 'Layered Armor & Fabric',
+    imageUrl: '/src/assets/images/char_ronin_front_1798013506186.jpg',
+    description:
+      'Armored cyber-industrial ronin in layered dark slate coat, weathered leather waist bindings, brushed steel lamellar pauldrons, and crested kabuto helmet.',
+    refinement: {
+      heightScale: 1.04,
+      buildWidth: 1.06,
+      shoulderScale: 1.12,
+      headScale: 1.0,
+      hairVolume: 1.05,
+      skinColor: '#ba8c72',
+      skinRoughness: 0.64,
+      hairColor: '#181a1f',
+      hairRoughness: 0.62,
+      primaryColor: '#1f2833',
+      primaryRoughness: 0.82,
+      primaryMetalness: 0.06,
+      secondaryColor: '#2c2520',
+      secondaryRoughness: 0.76,
+      secondaryMetalness: 0.08,
+      accentColor: '#5a8bbd',
+      metalColor: '#6f7985',
+      metalRoughness: 0.34,
+      metalMetalness: 0.86,
+      clearcoat: 0.12,
+      hairStyle: 'armored_helm',
+      hasCape: true,
+      hasPauldrons: true,
+      hasVisor: true,
+      hasBeltPack: true,
+    },
+  },
+  {
+    id: 'nomad',
+    name: 'Alpine Nomad',
+    role: 'Technical Outerwear',
+    imageUrl: '/src/assets/images/char_nomad_front_1798013506972.jpg',
+    description:
+      'High-altitude expedition specialist in dark charcoal insulated parka, climbing harness, aluminum respirator collar, heavy utility gloves, and matte composite helmet.',
+    refinement: {
+      heightScale: 0.99,
+      buildWidth: 1.03,
+      shoulderScale: 1.05,
+      headScale: 1.02,
+      hairVolume: 1.0,
+      skinColor: '#c79e86',
+      skinRoughness: 0.6,
+      hairColor: '#29221e',
+      hairRoughness: 0.6,
+      primaryColor: '#252a30',
+      primaryRoughness: 0.86,
+      primaryMetalness: 0.04,
+      secondaryColor: '#363b42',
+      secondaryRoughness: 0.78,
+      secondaryMetalness: 0.1,
+      accentColor: '#d97736',
+      metalColor: '#98a1ab',
+      metalRoughness: 0.3,
+      metalMetalness: 0.84,
+      clearcoat: 0.08,
+      hairStyle: 'armored_helm',
+      hasCape: false,
+      hasPauldrons: false,
+      hasVisor: true,
+      hasBeltPack: true,
+    },
+  },
+];

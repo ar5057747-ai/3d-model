@@ -1,0 +1,6 @@
+{
+  "name": "SENGRA AI",
+  "description": "From Image to Reality. AAA 3D character generation platform with AI vision analysis, pluggable image-to-3D engine adapters, interactive Three.js PBR workspace, rigging preview, and real multi-format 3D export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
